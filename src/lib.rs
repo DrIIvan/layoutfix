@@ -3,8 +3,9 @@ pub mod table;
 #[cfg(windows)]
 pub mod win;
 
-pub use convert::Direction;
+
 pub use table::LayoutTable;
+pub use convert::{Direction, Side};
 
 #[cfg(test)]
 mod prop_tests;

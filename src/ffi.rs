@@ -27,6 +27,10 @@ pub const TPM_RIGHTBUTTON: u32 = 2; pub const MB_OK: u32 = 0;
 pub const IDI_APPLICATION: PCWSTR = 32512usize as *const u16;
 pub const KLF_ACTIVATE: u32 = 1;
 pub const INJECT_MAGIC: usize = 0x1A2B_3C4D;
+pub const VK_MENU: u16 = 0x12;
+pub const VK_LCONTROL: u16 = 0xA2;
+pub const VK_LSHIFT: u16 = 0xA0;
+pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
 
 #[repr(C)] pub struct POINT { pub x: i32, pub y: i32 }
 #[repr(C)] pub struct MSG { pub hwnd: HWND, pub message: u32, pub wParam: WPARAM, pub lParam: LPARAM, pub time: u32, pub pt: POINT }
@@ -51,6 +55,13 @@ pub const INJECT_MAGIC: usize = 0x1A2B_3C4D;
     pub hIcon: HICON, pub szTip: [u16; 128], pub dwState: u32, pub dwStateMask: u32,
     pub szInfo: [u16; 256], pub uTimeout: u32, pub szInfoTitle: [u16; 64],
     pub dwInfoFlags: u32, pub guidItem: [u8; 16], pub hBalloonIcon: HICON,
+}
+#[repr(C)] pub struct RECT { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+#[repr(C)] pub struct GUITHREADINFO {
+    pub cbSize: u32, pub flags: u32,
+    pub hwndActive: HWND, pub hwndFocus: HWND, pub hwndCapture: HWND,
+    pub hwndMenuOwner: HWND, pub hwndMoveSize: HWND, pub hwndCaret: HWND,
+    pub rcCaret: RECT,
 }
 
 #[link(name = "user32")]
@@ -84,6 +95,8 @@ extern "system" {
     pub fn AttachThreadInput(attach: u32, to: u32, f: BOOL) -> BOOL;
     pub fn ActivateKeyboardLayout(hkl: HANDLE, flags: u32) -> HANDLE;
     pub fn IsClipboardFormatAvailable(fmt: u32) -> BOOL;
+    pub fn GetKeyboardLayout(tid: u32) -> HANDLE;
+    pub fn GetGUIThreadInfo(tid: u32, info: *mut GUITHREADINFO) -> BOOL;
 }
 #[link(name = "kernel32")]
 extern "system" {

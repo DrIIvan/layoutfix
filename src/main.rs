@@ -21,7 +21,6 @@ fn main() {
         match a.as_str() {
             "--to-ru" => dir = Direction::ToRu,
             "--to-en" => dir = Direction::ToEn,
-            "--swap" => dir = Direction::Swap,
             "--system" => use_system = true,
             "--dump-table" => dump = true,
             _ => text_parts.push(a),
