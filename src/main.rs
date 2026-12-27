@@ -7,6 +7,16 @@ fn main() {
     let mut dump = false;
     let mut text_parts = Vec::new();
 
+    // main.rs — в начало main(), до разбора аргументов:
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        #[cfg(windows)]
+        std::process::exit(layoutfix::app::run());
+        #[cfg(not(windows))]
+        { eprintln!("трей-режим только под Windows"); std::process::exit(1); }
+    }
+    // дальше существующий CLI-код, но используй уже собранный `args`
+
     for a in std::env::args().skip(1) {
         match a.as_str() {
             "--to-ru" => dir = Direction::ToRu,
