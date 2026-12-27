@@ -25,6 +25,8 @@ pub const MF_STRING: u32 = 0; pub const MF_SEPARATOR: u32 = 0x800;
 pub const MF_CHECKED: u32 = 8; pub const MF_UNCHECKED: u32 = 0;
 pub const TPM_RIGHTBUTTON: u32 = 2; pub const MB_OK: u32 = 0;
 pub const IDI_APPLICATION: PCWSTR = 32512usize as *const u16;
+pub const KLF_ACTIVATE: u32 = 1;
+pub const INJECT_MAGIC: usize = 0x1A2B_3C4D;
 
 #[repr(C)] pub struct POINT { pub x: i32, pub y: i32 }
 #[repr(C)] pub struct MSG { pub hwnd: HWND, pub message: u32, pub wParam: WPARAM, pub lParam: LPARAM, pub time: u32, pub pt: POINT }
@@ -78,6 +80,10 @@ extern "system" {
     pub fn GetClipboardData(fmt: u32) -> HANDLE;
     pub fn SetClipboardData(fmt: u32, h: HANDLE) -> HANDLE;
     pub fn CloseClipboard() -> BOOL;
+    pub fn GetWindowThreadProcessId(h: HWND, pid: *mut u32) -> u32;
+    pub fn AttachThreadInput(attach: u32, to: u32, f: BOOL) -> BOOL;
+    pub fn ActivateKeyboardLayout(hkl: HANDLE, flags: u32) -> HANDLE;
+    pub fn IsClipboardFormatAvailable(fmt: u32) -> BOOL;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -87,6 +93,7 @@ extern "system" {
     pub fn GlobalLock(h: HGLOBAL) -> *mut c_void;
     pub fn GlobalUnlock(h: HGLOBAL) -> BOOL;
     pub fn GlobalFree(h: HGLOBAL) -> HGLOBAL;
+    pub fn GetCurrentThreadId() -> u32;
 }
 #[link(name = "shell32")]
 extern "system" {

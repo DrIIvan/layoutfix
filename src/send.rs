@@ -3,7 +3,7 @@ use crate::ffi::*;
 
 fn input(vk: u16, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT {
-        wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } } }
+        wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: INJECT_MAGIC } } }
 }
 
 pub fn combo(mods: &[u16], key: u16) -> u32 {

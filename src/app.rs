@@ -45,8 +45,12 @@ fn trigger(st: &mut State) {
             Some(t) => (t, 0, 0),
             None => {
                 let a = send::combo(&[VK_CONTROL, VK_SHIFT], VK_LEFT);
+                std::thread::sleep(Duration::from_millis(30));
                 let b = send::combo(&[VK_CONTROL], VK_C);
-                match wait_text(150) {
+                std::thread::sleep(Duration::from_millis(30));
+                let t = wait_text(300);
+                log::log(&format!("word send_left={a} send_c={b} has_text={} text={t:?}", clip::has_text()));
+                match t {
                     Some(t) => (t, a, b),
                     None => { log::log("trigger: no text"); restore(saved); st.suppress = false; return; }
                 }
@@ -59,12 +63,20 @@ fn trigger(st: &mut State) {
         let n4 = send::combo(&[VK_CONTROL], VK_V);
         log::log(&format!("send_v={n4}"));
         if st.auto_switch {
-            let to_ru = text.chars().any(|c| st.table.en_to_ru.contains_key(&c));
-            let post = match win::find_hkl(if to_ru { 0x0419 } else { 0x0409 }) {
-                Some(hkl) => PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, 0, hkl.0 as isize),
-                None => -1,
+            let to_ru = text.chars().any(|c| c.is_alphabetic() && st.table.en_to_ru.contains_key(&c));
+            let ok = match win::find_hkl(if to_ru { 0x0419 } else { 0x0409 }) {
+                Some(h) => {
+                    let fg_tid = GetWindowThreadProcessId(fg, ptr::null_mut());
+                    let my_tid = GetCurrentThreadId();
+                    let attached = AttachThreadInput(my_tid, fg_tid, 1);
+                    let prev = ActivateKeyboardLayout(h.0, KLF_ACTIVATE);
+                    if attached != 0 { AttachThreadInput(my_tid, fg_tid, 0); }
+                    log::log(&format!("switch to_ru={to_ru} attached={attached} prev={prev:?}"));
+                    !prev.is_null()
+                }
+                None => false,
             };
-            log::log(&format!("switch to_ru={to_ru} post={post}"));
+            log::log(&format!("switch ok={ok}"));
         }
         let conv = converted.clone(); let saved2 = saved.clone();
         std::thread::spawn(move || {
@@ -122,6 +134,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let kb = &ri.keyboard;
             let make = (kb.Flags & RI_KEY_BREAK) == 0;
             let vk = kb.VKey;
+            if kb.ExtraInformation as usize == INJECT_MAGIC { return 0; }
             STATE.with(|s| {
                 if let Some(st) = s.borrow_mut().as_mut() {
                     if log::on() {

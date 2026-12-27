@@ -13,13 +13,15 @@ impl LayoutTable {
         if dir != Direction::Auto {
             return dir;
         }
-        let has_en = text.chars().any(|c| self.en_to_ru.contains_key(&c));
-        let has_ru = text.chars().any(|c| self.ru_to_en.contains_key(&c));
+        // Направление — только по буквам: пунктуация есть в обеих раскладках
+        // и не должна делать текст «смешанным».
+        let has_en = text.chars().any(|c| c.is_alphabetic() && self.en_to_ru.contains_key(&c));
+        let has_ru = text.chars().any(|c| c.is_alphabetic() && self.ru_to_en.contains_key(&c));
         match (has_en, has_ru) {
             (true, true) => Direction::Swap,
             (true, false) => Direction::ToRu,
             (false, true) => Direction::ToEn,
-            (false, false) => Direction::Swap, // нечего менять
+            (false, false) => Direction::Swap,
         }
     }
 
@@ -54,6 +56,12 @@ mod tests {
     fn слова_в_обе_стороны() {
         assert_eq!(t().convert("ghbdtn", Direction::Auto), "привет");
         assert_eq!(t().convert("руддщ", Direction::Auto), "hello");
+    }
+
+    #[test]
+    fn авто_по_буквам_а_не_по_пунктуации() {
+        assert_eq!(t().convert("пока. это круто ", Direction::Auto), "gjrf/ 'nj rhenj ");
+        assert_eq!(t().convert("gjrf/ 'nj rhenj ", Direction::Auto), "пока. это круто ");
     }
 
     #[test]

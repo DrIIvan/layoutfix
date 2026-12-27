@@ -43,6 +43,8 @@ pub fn set_text(s: &str) -> bool {
     }
 }
 
+pub fn has_text() -> bool { unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 } }
+
 pub fn empty() -> bool {
     unsafe { if open() { let r = EmptyClipboard() != 0; CloseClipboard(); r } else { false } }
 }
