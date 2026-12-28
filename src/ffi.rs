@@ -31,6 +31,7 @@ pub const VK_MENU: u16 = 0x12;
 pub const VK_LCONTROL: u16 = 0xA2;
 pub const VK_LSHIFT: u16 = 0xA0;
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
+pub const VK_RIGHT: u16 = 0x27;
 
 #[repr(C)] pub struct POINT { pub x: i32, pub y: i32 }
 #[repr(C)] pub struct MSG { pub hwnd: HWND, pub message: u32, pub wParam: WPARAM, pub lParam: LPARAM, pub time: u32, pub pt: POINT }

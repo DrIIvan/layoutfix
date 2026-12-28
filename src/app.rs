@@ -10,11 +10,13 @@ const UNSUPPRESS_MSG: u32 = WM_APP + 2;
 const ID_PAUSE: usize = 1; const ID_CLIP_AUTO: usize = 2; const ID_CLIP_RU: usize = 3;
 const ID_CLIP_EN: usize = 4; const ID_AUTOSWITCH: usize = 5; const ID_EXIT: usize = 6;
 const DOUBLE_TAP_MS: u128 = 300;
+const VK_RIGHT: u16 = 0x27;
 
 struct State {
     hwnd: HWND, table: LayoutTable,
     paused: bool, auto_switch: bool, suppress: bool, pending: bool,
     ctrl_down: bool, other_since: bool, last_tap: Option<Instant>,
+    last_fg: HWND,
 }
 
 thread_local! { static STATE: RefCell<Option<State>> = RefCell::new(None); }
@@ -42,6 +44,8 @@ fn trigger(st: &mut State) {
     if st.paused { log::log("trigger: paused"); return; }
     unsafe {
         let fg = GetForegroundWindow();
+        // Если фокус на нашем же окне (после трея) — берём последнее внешнее.
+        let fg = if fg == st.hwnd && !st.last_fg.is_null() { st.last_fg } else { fg };
         st.suppress = true;
         let saved = clip::get_text();
         clip::empty();
@@ -56,7 +60,6 @@ fn trigger(st: &mut State) {
                 let b = send::combo(&[VK_LCONTROL], VK_C);
                 let mut t = wait_text(250);
                 if t.is_none() {
-                    // вторая попытка: приложение могло не успеть с выделением
                     let b2 = send::combo(&[VK_LCONTROL], VK_C);
                     log::log(&format!("word retry send_c={b2}"));
                     t = wait_text(250);
@@ -70,14 +73,13 @@ fn trigger(st: &mut State) {
         };
         let converted = st.table.convert(&text, Direction::Auto);
         log::log(&format!("text={text:?} -> {converted:?} send_left={n2} send_c2={n3}"));
-        if converted == text { restore(saved); finish(st); return; }
+        if converted == text { send::combo(&[], VK_RIGHT); restore(saved); finish(st); return; }
         clip::set_text(&converted);
         let n4 = send::combo(&[VK_LCONTROL], VK_V);
         log::log(&format!("send_v={n4}"));
         if st.auto_switch {
             let to_ru = st.table.target(&text, Direction::Auto) == Some(Side::Ru);
             // Текст был набран в неверной раскладке → текущая = исходная, один toggle попадает в цель.
-            // GetKeyboardLayout из нашего потока врёт (в логе всегда cur=0x409), поэтому не гейтим на нём.
             send::tap_mods(&[VK_MENU, VK_SHIFT]);
             log::log(&format!("switch to_ru={to_ru} toggled=true"));
         }
@@ -97,10 +99,14 @@ fn convert_clipboard(st: &State, dir: Direction) {
     }
 }
 
-fn show_menu(st: &State) {
+// Вызывается БЕЗ удержания borrow: TrackPopupMenu качает сообщения (иначе вложенный WM_INPUT паникует).
+// Возвращает окно, которому вернуть фокус после меню.
+fn show_menu(hwnd: HWND, paused: bool, auto_switch: bool, last_fg: HWND) -> HWND {
     unsafe {
+        let prev = GetForegroundWindow();
+        let remembered = if prev != hwnd && !prev.is_null() { prev } else { last_fg };
         let m = CreatePopupMenu();
-        let pause = wide(if st.paused { "Продолжить" } else { "Пауза" });
+        let pause = wide(if paused { "Продолжить" } else { "Пауза" });
         let auto = wide("Конвертировать буфер (авто)");
         let ru = wide("Конвертировать буфер → RU");
         let en = wide("Конвертировать буфер → EN");
@@ -112,13 +118,15 @@ fn show_menu(st: &State) {
         AppendMenuW(m, MF_STRING, ID_CLIP_RU, ru.as_ptr());
         AppendMenuW(m, MF_STRING, ID_CLIP_EN, en.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(m, MF_STRING | if st.auto_switch { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSWITCH, sw.as_ptr());
+        AppendMenuW(m, MF_STRING | if auto_switch { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSWITCH, sw.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(m, MF_STRING, ID_EXIT, exit.as_ptr());
         let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p);
-        SetForegroundWindow(st.hwnd);
-        TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, st.hwnd, ptr::null());
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, ptr::null());
         DestroyMenu(m);
+        if !remembered.is_null() { SetForegroundWindow(remembered); }
+        remembered
     }
 }
 
@@ -172,7 +180,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         m if m == TRAY_MSG => {
             let ev = (l as u32) & 0xFFFF;
             if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP {
-                STATE.with(|s| { if let Some(st) = s.borrow().as_ref() { show_menu(st); } });
+                // Снимаем данные и отпускаем borrow ДО модального меню.
+                let (hwnd, paused, auto_switch, last_fg) = STATE.with(|s| {
+                    let b = s.borrow();
+                    let st = b.as_ref().unwrap();
+                    (st.hwnd, st.paused, st.auto_switch, st.last_fg)
+                });
+                let new_fg = show_menu(hwnd, paused, auto_switch, last_fg);
+                STATE.with(|s| { if let Some(st) = s.borrow_mut().as_mut() { st.last_fg = new_fg; } });
             }
             0
         }
@@ -230,7 +245,7 @@ pub fn run() -> i32 {
         STATE.with(|s| *s.borrow_mut() = Some(State {
             hwnd, table: win::build_from_system().unwrap_or_else(LayoutTable::builtin_ru_en),
             paused: false, auto_switch: true, suppress: false, pending: false,
-            ctrl_down: false, other_since: false, last_tap: None,
+            ctrl_down: false, other_since: false, last_tap: None, last_fg: ptr::null_mut(),
         }));
 
         let mut msg: MSG = std::mem::zeroed();
