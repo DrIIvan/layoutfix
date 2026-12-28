@@ -101,6 +101,9 @@ extern "system" {
 }
 #[link(name = "kernel32")]
 extern "system" {
+    pub fn OpenProcess(access: u32, inherit: BOOL, pid: u32) -> HANDLE;
+    pub fn CloseHandle(h: HANDLE) -> BOOL;
+    pub fn QueryFullProcessImageNameW(h: HANDLE, flags: u32, name: *mut u16, size: *mut u32) -> BOOL;
     pub fn GetLastError() -> u32;
     pub fn GetModuleHandleW(name: PCWSTR) -> HINSTANCE;
     pub fn GlobalAlloc(flags: u32, bytes: usize) -> HGLOBAL;
@@ -115,3 +118,21 @@ extern "system" {
 }
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+
+pub type HKEY = *mut c_void;
+pub const HKEY_CURRENT_USER: HKEY = 0x80000001usize as *mut c_void;
+pub const KEY_QUERY_VALUE: u32 = 0x0001;
+pub const KEY_SET_VALUE: u32 = 0x0002;
+pub const REG_SZ: u32 = 1;
+pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+// новый блок:
+#[link(name = "advapi32")]
+extern "system" {
+    pub fn RegCreateKeyExW(key: HKEY, sub: PCWSTR, reserved: u32, class: PCWSTR, options: u32,
+                           access: u32, sec: *mut c_void, result: *mut HKEY, disposition: *mut u32) -> i32;
+    pub fn RegSetValueExW(key: HKEY, name: PCWSTR, reserved: u32, ty: u32, data: *const u8, cb: u32) -> i32;
+    pub fn RegDeleteValueW(key: HKEY, name: PCWSTR) -> i32;
+    pub fn RegQueryValueExW(key: HKEY, name: PCWSTR, reserved: *mut u32, ty: *mut u32, data: *mut u8, cb: *mut u32) -> i32;
+    pub fn RegCloseKey(key: HKEY) -> i32;
+}
