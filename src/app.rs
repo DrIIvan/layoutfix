@@ -1,6 +1,7 @@
 #![cfg(windows)]
+use crate::config::Config;
 use crate::ffi::*;
-use crate::{clip, log, send, win, Direction, LayoutTable, Side};
+use crate::{autostart, clip, log, proc, send, win, Direction, LayoutTable, Side};
 use std::cell::RefCell;
 use std::ptr;
 use std::time::{Duration, Instant};
@@ -9,12 +10,11 @@ const TRAY_MSG: u32 = WM_APP + 1;
 const UNSUPPRESS_MSG: u32 = WM_APP + 2;
 const ID_PAUSE: usize = 1; const ID_CLIP_AUTO: usize = 2; const ID_CLIP_RU: usize = 3;
 const ID_CLIP_EN: usize = 4; const ID_AUTOSWITCH: usize = 5; const ID_EXIT: usize = 6;
-const DOUBLE_TAP_MS: u128 = 300;
-const VK_RIGHT: u16 = 0x27;
+const ID_EXCLUDE: usize = 7; const ID_EXCL_RESET: usize = 8; const ID_AUTOSTART: usize = 9;
 
 struct State {
-    hwnd: HWND, table: LayoutTable,
-    paused: bool, auto_switch: bool, suppress: bool, pending: bool,
+    hwnd: HWND, table: LayoutTable, cfg: Config,
+    paused: bool, suppress: bool, pending: bool,
     ctrl_down: bool, other_since: bool, last_tap: Option<Instant>,
     last_fg: HWND,
 }
@@ -24,7 +24,6 @@ thread_local! { static STATE: RefCell<Option<State>> = RefCell::new(None); }
 fn wait_text(ms: u64) -> Option<String> {
     let t0 = Instant::now();
     while t0.elapsed().as_millis() < ms as u128 {
-        // Не открываем буфер, пока в нём нет текста: иначе мешаем приложению копировать.
         if clip::has_text() {
             if let Some(t) = clip::get_text() { if !t.is_empty() { return Some(t); } }
         }
@@ -37,15 +36,17 @@ fn restore(saved: Option<String>) {
     match saved { Some(s) => { clip::set_text(&s); }, None => { clip::empty(); } }
 }
 
-// Снимаем suppress posted-сообщением: все синтетические WM_INPUT уже в очереди перед ним.
 fn finish(st: &State) { unsafe { PostMessageW(st.hwnd, UNSUPPRESS_MSG, 0, 0); } }
 
 fn trigger(st: &mut State) {
     if st.paused { log::log("trigger: paused"); return; }
     unsafe {
-        let fg = GetForegroundWindow();
-        // Если фокус на нашем же окне (после трея) — берём последнее внешнее.
-        let fg = if fg == st.hwnd && !st.last_fg.is_null() { st.last_fg } else { fg };
+        let fg0 = GetForegroundWindow();
+        let fg = if fg0 == st.hwnd && !st.last_fg.is_null() { st.last_fg } else { fg0 };
+        // Исключения проверяем ДО任何 работы с буфером и инъекции.
+        if let Some(name) = proc::exe_name(fg) {
+            if st.cfg.is_excluded(&name) { log::log(&format!("excluded: {name}")); return; }
+        }
         st.suppress = true;
         let saved = clip::get_text();
         clip::empty();
@@ -77,9 +78,8 @@ fn trigger(st: &mut State) {
         clip::set_text(&converted);
         let n4 = send::combo(&[VK_LCONTROL], VK_V);
         log::log(&format!("send_v={n4}"));
-        if st.auto_switch {
+        if st.cfg.auto_switch {
             let to_ru = st.table.target(&text, Direction::Auto) == Some(Side::Ru);
-            // Текст был набран в неверной раскладке → текущая = исходная, один toggle попадает в цель.
             send::tap_mods(&[VK_MENU, VK_SHIFT]);
             log::log(&format!("switch to_ru={to_ru} toggled=true"));
         }
@@ -99,9 +99,8 @@ fn convert_clipboard(st: &State, dir: Direction) {
     }
 }
 
-// Вызывается БЕЗ удержания borrow: TrackPopupMenu качает сообщения (иначе вложенный WM_INPUT паникует).
-// Возвращает окно, которому вернуть фокус после меню.
-fn show_menu(hwnd: HWND, paused: bool, auto_switch: bool, last_fg: HWND) -> HWND {
+// Вызывается БЕЗ удержания borrow: TrackPopupMenu качает сообщения.
+fn show_menu(hwnd: HWND, paused: bool, cfg: &Config, last_fg: HWND) -> HWND {
     unsafe {
         let prev = GetForegroundWindow();
         let remembered = if prev != hwnd && !prev.is_null() { prev } else { last_fg };
@@ -111,6 +110,10 @@ fn show_menu(hwnd: HWND, paused: bool, auto_switch: bool, last_fg: HWND) -> HWND
         let ru = wide("Конвертировать буфер → RU");
         let en = wide("Конвертировать буфер → EN");
         let sw = wide("Автопереключение раскладки");
+        let target = proc::exe_name(remembered).unwrap_or_else(|| "текущее приложение".into());
+        let excl = wide(&format!("Исключить: {target}"));
+        let excl_reset = wide(&format!("Сбросить исключения ({})", cfg.exclusions.len()));
+        let run = wide("Автозапуск с Windows");
         let exit = wide("Выход");
         AppendMenuW(m, MF_STRING, ID_PAUSE, pause.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
@@ -118,7 +121,11 @@ fn show_menu(hwnd: HWND, paused: bool, auto_switch: bool, last_fg: HWND) -> HWND
         AppendMenuW(m, MF_STRING, ID_CLIP_RU, ru.as_ptr());
         AppendMenuW(m, MF_STRING, ID_CLIP_EN, en.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(m, MF_STRING | if auto_switch { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSWITCH, sw.as_ptr());
+        AppendMenuW(m, MF_STRING | if cfg.auto_switch { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSWITCH, sw.as_ptr());
+        AppendMenuW(m, MF_STRING | if cfg.autostart { MF_CHECKED } else { MF_UNCHECKED }, ID_AUTOSTART, run.as_ptr());
+        AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
+        AppendMenuW(m, MF_STRING, ID_EXCLUDE, excl.as_ptr());
+        AppendMenuW(m, MF_STRING, ID_EXCL_RESET, excl_reset.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(m, MF_STRING, ID_EXIT, exit.as_ptr());
         let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p);
@@ -155,7 +162,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         if make {
                             if !st.ctrl_down {
                                 let now = Instant::now();
-                                let double = !st.other_since && st.last_tap.map_or(false, |t| now.duration_since(t).as_millis() < DOUBLE_TAP_MS);
+                                let double = !st.other_since && st.last_tap.map_or(false,
+                                                                                   |t| now.duration_since(t).as_millis() < st.cfg.double_tap_ms as u128);
                                 st.ctrl_down = true;
                                 if double { log::log("DOUBLE TAP (armed)"); st.last_tap = None; st.pending = true; }
                                 else { st.last_tap = Some(now); st.other_since = false; }
@@ -180,13 +188,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         m if m == TRAY_MSG => {
             let ev = (l as u32) & 0xFFFF;
             if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP {
-                // Снимаем данные и отпускаем borrow ДО модального меню.
-                let (hwnd, paused, auto_switch, last_fg) = STATE.with(|s| {
+                let (hwnd, paused, cfg, last_fg) = STATE.with(|s| {
                     let b = s.borrow();
                     let st = b.as_ref().unwrap();
-                    (st.hwnd, st.paused, st.auto_switch, st.last_fg)
+                    (st.hwnd, st.paused, st.cfg.clone(), st.last_fg)
                 });
-                let new_fg = show_menu(hwnd, paused, auto_switch, last_fg);
+                let new_fg = show_menu(hwnd, paused, &cfg, last_fg);
                 STATE.with(|s| { if let Some(st) = s.borrow_mut().as_mut() { st.last_fg = new_fg; } });
             }
             0
@@ -200,7 +207,22 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         ID_CLIP_AUTO => convert_clipboard(st, Direction::Auto),
                         ID_CLIP_RU => convert_clipboard(st, Direction::ToRu),
                         ID_CLIP_EN => convert_clipboard(st, Direction::ToEn),
-                        ID_AUTOSWITCH => st.auto_switch = !st.auto_switch,
+                        ID_AUTOSWITCH => { st.cfg.auto_switch = !st.cfg.auto_switch; st.cfg.save(); }
+                        ID_AUTOSTART => {
+                            let want = !st.cfg.autostart;
+                            if autostart::set(want) { st.cfg.autostart = want; st.cfg.save(); }
+                            log::log(&format!("autostart want={want} ok={}", st.cfg.autostart == want));
+                        }
+                        ID_EXCLUDE => {
+                            if let Some(name) = proc::exe_name(st.last_fg) {
+                                if !st.cfg.is_excluded(&name) {
+                                    st.cfg.exclusions.push(name.clone());
+                                    st.cfg.save();
+                                    log::log(&format!("excluded added: {name}"));
+                                }
+                            }
+                        }
+                        ID_EXCL_RESET => { st.cfg.exclusions.clear(); st.cfg.save(); log::log("exclusions cleared"); }
                         ID_EXIT => {
                             let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
                             nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -242,9 +264,16 @@ pub fn run() -> i32 {
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         Shell_NotifyIconW(NIM_ADD, &nid);
 
+        // Реестр — источник истины по автозапуску; синхронизируем конфиг.
+        let mut cfg = Config::load();
+        cfg.autostart = autostart::is_enabled();
+        cfg.save();
+        log::log(&format!("cfg auto_switch={} tap_ms={} excl={} autostart={}",
+                          cfg.auto_switch, cfg.double_tap_ms, cfg.exclusions.len(), cfg.autostart));
+
         STATE.with(|s| *s.borrow_mut() = Some(State {
-            hwnd, table: win::build_from_system().unwrap_or_else(LayoutTable::builtin_ru_en),
-            paused: false, auto_switch: true, suppress: false, pending: false,
+            hwnd, table: win::build_from_system().unwrap_or_else(LayoutTable::builtin_ru_en), cfg,
+            paused: false, suppress: false, pending: false,
             ctrl_down: false, other_since: false, last_tap: None, last_fg: ptr::null_mut(),
         }));
 

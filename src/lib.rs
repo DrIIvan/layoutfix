@@ -3,7 +3,7 @@ pub mod table;
 #[cfg(windows)]
 pub mod win;
 
-
+pub mod config;
 pub use table::LayoutTable;
 pub use convert::{Direction, Side};
 
@@ -15,4 +15,6 @@ mod prop_tests;
 #[cfg(windows)] pub mod clip;
 #[cfg(windows)] pub mod send;
 #[cfg(windows)] pub mod app;
+#[cfg(windows)] pub mod proc;
+#[cfg(windows)] pub mod autostart;
 pub mod log;
