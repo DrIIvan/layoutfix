@@ -36,7 +36,7 @@ impl Config {
         Config {
             auto_switch: v.get("auto_switch").and_then(|x| x.as_bool()).unwrap_or(d.auto_switch),
             double_tap_ms: v.get("double_tap_ms").and_then(|x| x.as_u64())
-                .filter(|n| (50..=2000).contains(n)).unwrap_or(d.double_tap_ms),
+                .filter(|n| (50..=600).contains(n)).unwrap_or(d.double_tap_ms),
             exclusions,
             autostart: v.get("autostart").and_then(|x| x.as_bool()).unwrap_or(d.autostart),
         }

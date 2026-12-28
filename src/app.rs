@@ -1,7 +1,7 @@
 #![cfg(windows)]
 use crate::config::Config;
 use crate::ffi::*;
-use crate::{autostart, clip, log, proc, send, win, Direction, LayoutTable, Side};
+use crate::{autostart, clip, icon, log, proc, send, ui, win, Direction, LayoutTable, Side};
 use std::cell::RefCell;
 use std::ptr;
 use std::time::{Duration, Instant};
@@ -11,15 +11,31 @@ const UNSUPPRESS_MSG: u32 = WM_APP + 2;
 const ID_PAUSE: usize = 1; const ID_CLIP_AUTO: usize = 2; const ID_CLIP_RU: usize = 3;
 const ID_CLIP_EN: usize = 4; const ID_AUTOSWITCH: usize = 5; const ID_EXIT: usize = 6;
 const ID_EXCLUDE: usize = 7; const ID_EXCL_RESET: usize = 8; const ID_AUTOSTART: usize = 9;
+const OPEN_UI_MSG: u32 = WM_APP + 3;
+const ID_SETTINGS: usize = 10;
 
-struct State {
-    hwnd: HWND, table: LayoutTable, cfg: Config,
-    paused: bool, suppress: bool, pending: bool,
-    ctrl_down: bool, other_since: bool, last_tap: Option<Instant>,
-    last_fg: HWND,
+pub(crate) struct State {
+    pub(crate) hwnd: HWND, pub(crate) table: LayoutTable, pub(crate) cfg: Config,
+    pub(crate) paused: bool, pub(crate) suppress: bool, pub(crate) pending: bool,
+    pub(crate) ctrl_down: bool, pub(crate) other_since: bool, pub(crate) last_tap: Option<Instant>,
+    pub(crate) last_fg: HWND, pub(crate) icon: HICON,
 }
 
-thread_local! { static STATE: RefCell<Option<State>> = RefCell::new(None); }
+thread_local! { pub(crate) static STATE: RefCell<Option<State>> = RefCell::new(None); }
+
+pub(crate) fn refresh_icon(st: &mut State) {
+    unsafe {
+        if let Some(h) = icon::make(st.paused) {
+            let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hWnd = st.hwnd; nid.uID = 1; nid.uFlags = NIF_ICON; nid.hIcon = h;
+            if Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 {
+                if !st.icon.is_null() { DestroyIcon(st.icon); }
+                st.icon = h;
+            } else { DestroyIcon(h); }
+        }
+    }
+}
 
 fn wait_text(ms: u64) -> Option<String> {
     let t0 = Instant::now();
@@ -114,6 +130,7 @@ fn show_menu(hwnd: HWND, paused: bool, cfg: &Config, last_fg: HWND) -> HWND {
         let excl = wide(&format!("Исключить: {target}"));
         let excl_reset = wide(&format!("Сбросить исключения ({})", cfg.exclusions.len()));
         let run = wide("Автозапуск с Windows");
+        let settings = wide("Настройки…");
         let exit = wide("Выход");
         AppendMenuW(m, MF_STRING, ID_PAUSE, pause.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
@@ -127,6 +144,7 @@ fn show_menu(hwnd: HWND, paused: bool, cfg: &Config, last_fg: HWND) -> HWND {
         AppendMenuW(m, MF_STRING, ID_EXCLUDE, excl.as_ptr());
         AppendMenuW(m, MF_STRING, ID_EXCL_RESET, excl_reset.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, ptr::null());
+        AppendMenuW(m, MF_STRING, ID_SETTINGS, settings.as_ptr());
         AppendMenuW(m, MF_STRING, ID_EXIT, exit.as_ptr());
         let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p);
         SetForegroundWindow(hwnd);
@@ -187,10 +205,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         m if m == TRAY_MSG => {
             let ev = (l as u32) & 0xFFFF;
-            if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP {
+            if ev == WM_LBUTTONUP {
+                STATE.with(|s| { if let Some(st) = s.borrow().as_ref() { PostMessageW(st.hwnd, OPEN_UI_MSG, 0, 0); } });
+            } else if ev == WM_RBUTTONUP {
                 let (hwnd, paused, cfg, last_fg) = STATE.with(|s| {
-                    let b = s.borrow();
-                    let st = b.as_ref().unwrap();
+                    let b = s.borrow(); let st = b.as_ref().unwrap();
                     (st.hwnd, st.paused, st.cfg.clone(), st.last_fg)
                 });
                 let new_fg = show_menu(hwnd, paused, &cfg, last_fg);
@@ -198,16 +217,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             0
         }
+        m if m == OPEN_UI_MSG => { ui::toggle(); 0 }
         WM_COMMAND => {
             let id = w & 0xFFFF;
             STATE.with(|s| {
                 if let Some(st) = s.borrow_mut().as_mut() {
                     match id {
-                        ID_PAUSE => st.paused = !st.paused,
+                        ID_PAUSE => { st.paused = !st.paused; refresh_icon(st); },
                         ID_CLIP_AUTO => convert_clipboard(st, Direction::Auto),
                         ID_CLIP_RU => convert_clipboard(st, Direction::ToRu),
                         ID_CLIP_EN => convert_clipboard(st, Direction::ToEn),
-                        ID_AUTOSWITCH => { st.cfg.auto_switch = !st.cfg.auto_switch; st.cfg.save(); }
+                        ID_AUTOSWITCH => { st.cfg.auto_switch = !st.cfg.auto_switch; st.cfg.save(); log::log(&format!("menu auto_switch={}", st.cfg.auto_switch)); }
                         ID_AUTOSTART => {
                             let want = !st.cfg.autostart;
                             if autostart::set(want) { st.cfg.autostart = want; st.cfg.save(); }
@@ -223,11 +243,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                             }
                         }
                         ID_EXCL_RESET => { st.cfg.exclusions.clear(); st.cfg.save(); log::log("exclusions cleared"); }
+                        ID_SETTINGS => { PostMessageW(st.hwnd, OPEN_UI_MSG, 0, 0); }
                         ID_EXIT => {
                             let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
                             nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
                             nid.hWnd = st.hwnd; nid.uID = 1;
                             Shell_NotifyIconW(NIM_DELETE, &nid);
+                            if !st.icon.is_null() { DestroyIcon(st.icon); st.icon = ptr::null_mut(); }
                             PostQuitMessage(0);
                         }
                         _ => {}
@@ -259,7 +281,8 @@ pub fn run() -> i32 {
         nid.hWnd = hwnd; nid.uID = 1;
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = TRAY_MSG;
-        nid.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
+        let app_icon = icon::make(false).unwrap_or_else(|| LoadIconW(ptr::null_mut(), IDI_APPLICATION));
+        nid.hIcon = app_icon;
         let tip = wide("LayoutFix");
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         Shell_NotifyIconW(NIM_ADD, &nid);
@@ -267,6 +290,7 @@ pub fn run() -> i32 {
         // Реестр — источник истины по автозапуску; синхронизируем конфиг.
         let mut cfg = Config::load();
         cfg.autostart = autostart::is_enabled();
+        if cfg.autostart { autostart::set(true); } // перезаписываем Run текущим путём
         cfg.save();
         log::log(&format!("cfg auto_switch={} tap_ms={} excl={} autostart={}",
                           cfg.auto_switch, cfg.double_tap_ms, cfg.exclusions.len(), cfg.autostart));
@@ -274,7 +298,7 @@ pub fn run() -> i32 {
         STATE.with(|s| *s.borrow_mut() = Some(State {
             hwnd, table: win::build_from_system().unwrap_or_else(LayoutTable::builtin_ru_en), cfg,
             paused: false, suppress: false, pending: false,
-            ctrl_down: false, other_since: false, last_tap: None, last_fg: ptr::null_mut(),
+            ctrl_down: false, other_since: false, last_tap: None, last_fg: ptr::null_mut(), icon: app_icon,
         }));
 
         let mut msg: MSG = std::mem::zeroed();

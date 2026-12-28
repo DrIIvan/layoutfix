@@ -32,6 +32,28 @@ pub const VK_LCONTROL: u16 = 0xA2;
 pub const VK_LSHIFT: u16 = 0xA0;
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
 pub const VK_RIGHT: u16 = 0x27;
+pub const BI_RGB: u32 = 0;
+pub const DIB_RGB_COLORS: u32 = 0;
+pub const SM_CXSMICON: i32 = 49;
+pub const WS_POPUP: u32 = 0x8000_0000;
+pub const WS_VISIBLE: u32 = 0x1000_0000;
+pub const WS_EX_LAYERED: u32 = 0x0008_0000;
+pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
+pub const ULW_ALPHA: u32 = 2;
+pub const SW_SHOW: i32 = 5;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
+pub const WM_LBUTTONDOWN: u32 = 0x0201;
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_ACTIVATE: u32 = 0x0006;
+pub const WA_INACTIVE: usize = 0;
+pub const VK_ESCAPE: u16 = 0x1B;
+pub const DT_CENTER: u32 = 1; pub const DT_SINGLELINE: u32 = 0x20; pub const DT_NOCLIP: u32 = 0x100;
+pub const TRANSPARENT_BK: i32 = 1;
+pub const ANTIALIASED_QUALITY: u32 = 4;
+pub const FW_MEDIUM: i32 = 500;
+pub const SPI_GETWORKAREA: u32 = 0x0030;
+pub const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
 
 #[repr(C)] pub struct POINT { pub x: i32, pub y: i32 }
 #[repr(C)] pub struct MSG { pub hwnd: HWND, pub message: u32, pub wParam: WPARAM, pub lParam: LPARAM, pub time: u32, pub pt: POINT }
@@ -64,6 +86,15 @@ pub const VK_RIGHT: u16 = 0x27;
     pub hwndMenuOwner: HWND, pub hwndMoveSize: HWND, pub hwndCaret: HWND,
     pub rcCaret: RECT,
 }
+#[repr(C)] pub struct BITMAPINFOHEADER {
+    pub biSize: u32, pub biWidth: i32, pub biHeight: i32, pub biPlanes: u16, pub biBitCount: u16,
+    pub biCompression: u32, pub biSizeImage: u32, pub biXPelsPerMeter: i32, pub biYPelsPerMeter: i32,
+    pub biClrUsed: u32, pub biClrImportant: u32,
+}
+#[repr(C)] pub struct BITMAPINFO { pub bmiHeader: BITMAPINFOHEADER, pub bmiColors: [u32; 1] }
+#[repr(C)] pub struct ICONINFO { pub fIcon: BOOL, pub xHotspot: u32, pub yHotspot: u32, pub hbmMask: HANDLE, pub hbmColor: HANDLE }
+#[repr(C)] pub struct SIZE { pub cx: i32, pub cy: i32 }
+#[repr(C)] pub struct BLENDFUNCTION { pub BlendOp: u8, pub BlendFlags: u8, pub SourceConstantAlpha: u8, pub AlphaFormat: u8 }
 
 #[link(name = "user32")]
 extern "system" {
@@ -98,6 +129,18 @@ extern "system" {
     pub fn IsClipboardFormatAvailable(fmt: u32) -> BOOL;
     pub fn GetKeyboardLayout(tid: u32) -> HANDLE;
     pub fn GetGUIThreadInfo(tid: u32, info: *mut GUITHREADINFO) -> BOOL;
+    pub fn CreateIconIndirect(info: *const ICONINFO) -> HICON;
+    pub fn DestroyIcon(h: HICON) -> BOOL;
+    pub fn GetSystemMetrics(index: i32) -> i32;
+    pub fn UpdateLayeredWindow(h: HWND, dst_dc: HANDLE, dst: *const POINT, size: *const SIZE, src_dc: HANDLE, src: *const POINT, key: u32, bf: *const BLENDFUNCTION, flags: u32) -> BOOL;
+    pub fn ShowWindow(h: HWND, cmd: i32) -> BOOL;
+    pub fn DestroyWindow(h: HWND) -> BOOL;
+    pub fn IsWindow(h: HWND) -> BOOL;
+    pub fn SetCapture(h: HWND) -> HWND;
+    pub fn ReleaseCapture() -> BOOL;
+    pub fn SystemParametersInfoW(action: u32, param: u32, pv: *mut c_void, ini: u32) -> BOOL;
+    pub fn DrawTextW(hdc: HANDLE, text: *const u16, count: i32, rc: *mut RECT, fmt: u32) -> i32;
+
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -111,10 +154,12 @@ extern "system" {
     pub fn GlobalUnlock(h: HGLOBAL) -> BOOL;
     pub fn GlobalFree(h: HGLOBAL) -> HGLOBAL;
     pub fn GetCurrentThreadId() -> u32;
+    pub fn AttachConsole(pid: u32) -> BOOL;
 }
 #[link(name = "shell32")]
 extern "system" {
     pub fn Shell_NotifyIconW(msg: u32, data: *const NOTIFYICONDATAW) -> BOOL;
+    pub fn ShellExecuteW(h: HWND, op: PCWSTR, file: PCWSTR, params: PCWSTR, dir: PCWSTR, show: i32) -> HINSTANCE;
 }
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
@@ -126,7 +171,6 @@ pub const KEY_SET_VALUE: u32 = 0x0002;
 pub const REG_SZ: u32 = 1;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
-// новый блок:
 #[link(name = "advapi32")]
 extern "system" {
     pub fn RegCreateKeyExW(key: HKEY, sub: PCWSTR, reserved: u32, class: PCWSTR, options: u32,
@@ -135,4 +179,18 @@ extern "system" {
     pub fn RegDeleteValueW(key: HKEY, name: PCWSTR) -> i32;
     pub fn RegQueryValueExW(key: HKEY, name: PCWSTR, reserved: *mut u32, ty: *mut u32, data: *mut u8, cb: *mut u32) -> i32;
     pub fn RegCloseKey(key: HKEY) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    pub fn CreateCompatibleDC(hdc: HANDLE) -> HANDLE;
+    pub fn DeleteDC(hdc: HANDLE) -> BOOL;
+    pub fn CreateDIBSection(hdc: HANDLE, bmi: *const BITMAPINFO, usage: u32, bits: *mut *mut c_void, section: HANDLE, offset: u32) -> HANDLE;
+    pub fn CreateBitmap(w: i32, h: i32, planes: u32, bpp: u32, bits: *const c_void) -> HANDLE;
+    pub fn DeleteObject(h: HANDLE) -> BOOL;
+    pub fn SelectObject(hdc: HANDLE, obj: HANDLE) -> HANDLE;
+    pub fn CreateFontW(h: i32, w: i32, esc: i32, ori: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, outp: u32, clip: u32, quality: u32, pitch: u32, face: PCWSTR) -> HANDLE;
+    pub fn SetBkMode(hdc: HANDLE, mode: i32) -> i32;
+    pub fn SetTextColor(hdc: HANDLE, color: u32) -> u32;
+    pub fn GdiFlush() -> BOOL;
 }

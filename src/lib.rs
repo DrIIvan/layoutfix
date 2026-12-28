@@ -17,4 +17,6 @@ mod prop_tests;
 #[cfg(windows)] pub mod app;
 #[cfg(windows)] pub mod proc;
 #[cfg(windows)] pub mod autostart;
+#[cfg(windows)] pub mod icon;
+#[cfg(windows)] pub mod ui;
 pub mod log;
